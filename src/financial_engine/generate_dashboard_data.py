@@ -69,7 +69,7 @@ def generate_dashboard_dataset() -> Dict[str, Any]:
     # Compute battery User SoC (USOC, 0-100% usable capacity, excluding hardware deep-discharge reserve)
     # SonnenBatterie 10: 22 kWh nominal -> 20.0 kWh usable capacity (0% USOC in Sonnen app = ~7% RSOC reserve).
     # Why raw (charge - discharge) integration drifted to ~26.8% on Nov 26:
-    #   1. Sonnen's CSV reports AC-side `battery_charged_energy` (into inverter) and `battery_discharged_energy` (out of inverter).
+    #   1. Sonnen's CSV reports AC-side `battery_charged_energy` and `battery_discharged_energy`.
     #      Because roundtrip efficiency is ~76.8% (one-way ~87.6% each way) and the BMS draws ~40-45W standby/keep-alive
     #      plus periodic ~195 Wh protective reserve top-ups when sitting at 0% USOC, summing raw (charge - discharge)
     #      without efficiency weighting accumulates ~23% phantom energy over a charge/discharge cycle.
@@ -94,7 +94,7 @@ def generate_dashboard_dataset() -> Dict[str, Any]:
         load = en.consumed_kwh
 
         # Check if this hour is just a protective BMS reserve trickle / maintenance pulse while sitting at 0% USOC:
-        # e.g., in winter when battery was already at 0% USOC, solar is 0, and BMS pulls ~195 Wh from grid to keep reserve above min voltage.
+        # e.g., in winter at 0% USOC, solar is 0, and BMS pulls ~195 Wh from grid to keep reserve above min voltage.
         is_bms_reserve_maintenance = (
             current_soc_kwh <= 0.05
             and en.produced_kwh < 0.02
