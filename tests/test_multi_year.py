@@ -25,7 +25,7 @@ def test_historical_years_2021_2022_solar_only():
 
     calc_2021 = HistoricalYearCalculator(
         year=2021,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2021.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2021.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2021.json"),
     )
     rep_2021 = calc_2021.calculate_annual_report(capex_sek=165000.0)
@@ -37,7 +37,7 @@ def test_historical_years_2021_2022_solar_only():
 
     calc_2022 = HistoricalYearCalculator(
         year=2022,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2022.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2022.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2022.json"),
     )
     rep_2022 = calc_2022.calculate_annual_report(capex_sek=165000.0)
@@ -57,7 +57,7 @@ def test_historical_year_2023_full_hybrid():
 
     calc = HistoricalYearCalculator(
         year=2023,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2023.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2023.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2023.json"),
     )
     report = calc.calculate_annual_report(capex_sek=315000.0)
@@ -77,7 +77,7 @@ def test_historical_year_2024_full_leap():
 
     calc = HistoricalYearCalculator(
         year=2024,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2024.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2024.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2024.json"),
     )
     report = calc.calculate_annual_report(capex_sek=315000.0)
@@ -97,7 +97,7 @@ def test_historical_year_2026_ytd():
 
     calc = HistoricalYearCalculator(
         year=2026,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2026.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2026.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2026.json"),
     )
     report = calc.calculate_annual_report(capex_sek=315000.0)

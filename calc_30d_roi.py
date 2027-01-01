@@ -39,8 +39,8 @@ def main():
     )
     parser.add_argument(
         "--data",
-        default="data/sonnen_energy_data_Sun_Aug_16_2026.csv",
-        help="Path to Sonnen hourly CSV export (default: data/sonnen_energy_data_Sun_Aug_16_2026.csv)",
+        default="data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv",
+        help="Path to Sonnen hourly CSV export (default: data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv)",
     )
     parser.add_argument(
         "--prices",

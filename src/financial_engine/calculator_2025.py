@@ -155,7 +155,7 @@ class Year2025Calculator:
         self,
         tariff: Optional[SwedishTariff] = None,
         baseline_engine: Optional[BaselineEngine] = None,
-        data_file: str = "data/sonnen_energy_data_2025.csv",
+        data_file: str = "data/sonnen/daily/sonnen_energy_data_2025.csv",
         price_file: Optional[str] = "data/prices/se3_prices_2025.json",
     ):
         self.tariff = tariff or SwedishTariff()

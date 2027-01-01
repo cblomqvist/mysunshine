@@ -30,8 +30,8 @@ def main():
     )
     parser.add_argument(
         "--data",
-        default="data/sonnen_energy_data_2025.csv",
-        help="Path to Sonnen historical CSV data file (default: data/sonnen_energy_data_2025.csv)",
+        default="data/sonnen/daily/sonnen_energy_data_2025.csv",
+        help="Path to Sonnen historical CSV data file (default: data/sonnen/daily/sonnen_energy_data_2025.csv)",
     )
     parser.add_argument(
         "--prices",

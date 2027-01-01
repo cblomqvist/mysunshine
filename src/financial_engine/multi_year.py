@@ -176,7 +176,10 @@ class HistoricalYearCalculator:
         records = self.hourly_records
         if records is None and self.data_file:
             data_dir = os.path.dirname(os.path.abspath(self.data_file))
-            if os.path.exists(data_dir):
+            sibling_hourly = os.path.join(os.path.dirname(data_dir), "hourly")
+            if os.path.basename(data_dir) == "daily" and os.path.isdir(sibling_hourly):
+                records = SonnenHourlyIngestor.parse_directory(sibling_hourly)
+            elif os.path.exists(data_dir):
                 records = SonnenHourlyIngestor.parse_directory(data_dir)
 
         if not records:
@@ -562,10 +565,16 @@ class MultiYearEngine:
         self.tariff = tariff or SwedishTariff()
         self.hardware_eras = hardware_eras or DEFAULT_HARDWARE_ERAS
 
+    def _get_daily_dir(self) -> str:
+        """Resolve annual daily Sonnen CSV directory (prefers data/sonnen/daily with fallback)."""
+        daily_dir = os.path.join(self.data_dir, "sonnen", "daily")
+        return daily_dir if os.path.isdir(daily_dir) else self.data_dir
+
     def get_available_years(self) -> List[int]:
         """Find all available full-year CSV files (sonnen_energy_data_{YYYY}.csv) in data directory."""
+        daily_dir = self._get_daily_dir()
         years = []
-        for filename in os.listdir(self.data_dir):
+        for filename in os.listdir(daily_dir):
             if filename.startswith("sonnen_energy_data_") and filename.endswith(".csv"):
                 suffix = filename.replace("sonnen_energy_data_", "").replace(".csv", "")
                 if suffix.isdigit() and len(suffix) == 4:
@@ -575,11 +584,12 @@ class MultiYearEngine:
     def calculate_all_years(self, net_capex_sek: float = 315000.0) -> Dict[str, Any]:
         """Execute multi-year calculations across all available years."""
         years = self.get_available_years()
+        daily_dir = self._get_daily_dir()
         annual_reports: Dict[int, AnnualFinancialReport] = {}
         all_hourly_records = SonnenHourlyIngestor.parse_directory(self.data_dir)
 
         for y in years:
-            csv_path = os.path.join(self.data_dir, f"sonnen_energy_data_{y}.csv")
+            csv_path = os.path.join(daily_dir, f"sonnen_energy_data_{y}.csv")
             price_path = os.path.join(self.prices_dir, f"se3_prices_{y}.json")
 
             calc = HistoricalYearCalculator(

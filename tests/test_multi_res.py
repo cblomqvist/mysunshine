@@ -38,7 +38,7 @@ class TestSonnenHourlyIngestor:
     """Test suite for Sonnen hourly CSV parsing."""
 
     def test_parse_30d_csv(self):
-        csv_path = "data/sonnen_energy_data_Sun_Aug_16_2026.csv"
+        csv_path = "data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv"
         if not os.path.exists(csv_path):
             pytest.skip(f"{csv_path} not found")
 
@@ -55,8 +55,8 @@ class TestSonnenHourlyIngestor:
         assert last.timestamp.isoformat().startswith("2026-08-15T23:00:00")
 
     def test_parse_multiple_overlapping_csvs(self):
-        csv_aug = "data/sonnen_energy_data_Sun_Aug_16_2026.csv"
-        csv_sep = "data/sonnen_energy_data_Tue_Sep_08_2026.csv"
+        csv_aug = "data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv"
+        csv_sep = "data/sonnen/hourly/sonnen_energy_data_2026-09-08.csv"
         if not (os.path.exists(csv_aug) and os.path.exists(csv_sep)):
             pytest.skip("Test CSV files not present")
 
@@ -355,7 +355,7 @@ class TestHighResAnalyzer:
         assert abs(act_metric.delta_sek) < 5.0
 
     def test_full_30d_analysis(self, sample_tariff):
-        csv_path = "data/sonnen_energy_data_Sun_Aug_16_2026.csv"
+        csv_path = "data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv"
         price_json = "data/prices/auto_SE3_20260716_20260816.json"
         if not (os.path.exists(csv_path) and os.path.exists(price_json)):
             pytest.skip("Test data files not present")

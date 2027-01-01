@@ -310,8 +310,12 @@ class UtilityTariffAuditor:
         baseline_tariff: Optional[SwedishTariff] = None,
     ):
         self.data_dir = data_dir
-        self.costs_csv_path = os.path.join(data_dir, "eem-yearly-costs-2024-2026.csv")
-        self.meter_csv_path = os.path.join(
+        costs_sub = os.path.join(data_dir, "eem", "eem-yearly-costs-2024-2026.csv")
+        meter_sub = os.path.join(data_dir, "eem", "eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv")
+        self.costs_csv_path = costs_sub if os.path.exists(costs_sub) else os.path.join(
+            data_dir, "eem-yearly-costs-2024-2026.csv"
+        )
+        self.meter_csv_path = meter_sub if os.path.exists(meter_sub) else os.path.join(
             data_dir, "eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv"
         )
         self.schedules = schedules or DEFAULT_AUDITED_EEM_SCHEDULES
@@ -322,7 +326,10 @@ class UtilityTariffAuditor:
         """Load monthly imported kWh from `sonnen_energy_data_{year}.csv` for 2024–2026."""
         sonnen_imports: Dict[int, Dict[int, float]] = {}
         for year in (2024, 2025, 2026):
-            path = os.path.join(self.data_dir, f"sonnen_energy_data_{year}.csv")
+            sub_path = os.path.join(self.data_dir, "sonnen", "daily", f"sonnen_energy_data_{year}.csv")
+            path = sub_path if os.path.exists(sub_path) else os.path.join(
+                self.data_dir, f"sonnen_energy_data_{year}.csv"
+            )
             month_map: Dict[int, float] = {m: 0.0 for m in range(1, 13)}
             if os.path.exists(path):
                 with open(path, "r", encoding="utf-8") as f:
@@ -337,7 +344,10 @@ class UtilityTariffAuditor:
 
     def _load_sonnen_oct_2026_cutoff_import(self, cutoff_date: str = "2026-10-24") -> float:
         """Load Sonnen imported kWh for October 2026 up to the EEM CSV export cutoff date."""
-        path = os.path.join(self.data_dir, "sonnen_energy_data_2026.csv")
+        sub_path = os.path.join(self.data_dir, "sonnen", "daily", "sonnen_energy_data_2026.csv")
+        path = sub_path if os.path.exists(sub_path) else os.path.join(
+            self.data_dir, "sonnen_energy_data_2026.csv"
+        )
         if not os.path.exists(path):
             return 0.0
         tot_wh = 0.0

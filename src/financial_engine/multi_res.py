@@ -145,18 +145,26 @@ class SonnenHourlyIngestor:
 
     @classmethod
     def find_hourly_files(cls, data_dir: str) -> List[str]:
-        """Find all hourly Sonnen export files in data_dir (excluding annual daily files)."""
+        """Find all hourly Sonnen export files in data_dir (excluding annual daily files).
+
+        Checks both `<data_dir>/sonnen/hourly` (if present) and `<data_dir>` itself so callers
+        may pass either the repository `data/` root or the `data/sonnen/hourly/` directory directly.
+        """
         if not os.path.exists(data_dir):
             return []
-        hourly_files = []
-        for fn in sorted(os.listdir(data_dir)):
-            if fn.startswith("sonnen_energy_data_") and fn.endswith(".csv"):
-                # Exclude purely annual files like sonnen_energy_data_2023.csv (4 digits)
-                suffix = fn.replace("sonnen_energy_data_", "").replace(".csv", "")
-                if suffix.isdigit() and len(suffix) == 4:
-                    continue
-                hourly_files.append(os.path.join(data_dir, fn))
-        return hourly_files
+        search_dirs = [os.path.join(data_dir, "sonnen", "hourly"), data_dir]
+        found_by_name: Dict[str, str] = {}
+        for scan_dir in search_dirs:
+            if not os.path.isdir(scan_dir):
+                continue
+            for fn in sorted(os.listdir(scan_dir)):
+                if fn.startswith("sonnen_energy_data_") and fn.endswith(".csv"):
+                    # Exclude purely annual files like sonnen_energy_data_2023.csv (4 digits)
+                    suffix = fn.replace("sonnen_energy_data_", "").replace(".csv", "")
+                    if suffix.isdigit() and len(suffix) == 4:
+                        continue
+                    found_by_name.setdefault(fn, os.path.join(scan_dir, fn))
+        return [found_by_name[k] for k in sorted(found_by_name.keys())]
 
     @classmethod
     def parse_directory(cls, data_dir: str) -> List[HourlyEnergyRecord]:

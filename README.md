@@ -54,7 +54,7 @@ python calc_2025_roi.py --capex 112400 --output data/report_2025.json
 
 ### 4. High-Resolution 30-Day Analyzer & Variance Benchmark
 ```bash
-python calc_30d_roi.py --data data/sonnen_energy_data_Sun_Aug_16_2026.csv --output data/report_30d_2026.json
+python calc_30d_roi.py --data data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv --output data/report_30d_2026.json
 ```
 
 ## Running Tests & Pre-Push Validation
