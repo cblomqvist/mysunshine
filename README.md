@@ -57,6 +57,17 @@ python calc_2025_roi.py --capex 112400 --output data/report_2025.json
 python calc_30d_roi.py --data data/sonnen/hourly/sonnen_energy_data_2026-08-16.csv --output data/report_30d_2026.json
 ```
 
+### 5. Download Rolling 30-Day Sonnen Cloud Hourly Energy CSV
+Set `SONNEN_CLOUD_EMAIL` and `SONNEN_CLOUD_PASSWORD` in `.env` (or environment variables), then run:
+```bash
+# Default: saves sonnen_energy_data_YYYY-MM-DD.csv to data/sonnen/hourly/
+python fetch_sonnen_data.py
+
+# Custom output directory and rolling window (suitable for cron / systemd / Task Scheduler)
+python fetch_sonnen_data.py --output-dir /path/to/archive --days 30
+```
+Exit codes: `0` success, `1` network/API error, `2` config/missing credentials, `3` auth failure, `4` CSV validation failure.
+
 ## Running Tests & Pre-Push Validation
 
 ### Run Linting & Test Suite (Pre-Push Check)

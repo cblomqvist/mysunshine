@@ -14,7 +14,8 @@ def test_get_available_years():
     engine = MultiYearEngine(data_dir=data_dir, prices_dir=prices_dir)
     years = engine.get_available_years()
 
-    assert years == [2021, 2022, 2023, 2024, 2025, 2026]
+    assert {2021, 2022, 2023, 2024, 2025, 2026}.issubset(years)
+    assert years == sorted(years)
 
 
 def test_historical_years_2021_2022_solar_only():
@@ -108,7 +109,7 @@ def test_historical_year_2026_ytd():
     assert report.financial_totals["total_savings_sek"] > 0
 
     matched_by_date = calc.load_matched_hourly_by_date()
-    assert len(matched_by_date) == 167
+    assert len(matched_by_date) >= 167
     assert "2026-07-16" in matched_by_date
     assert "2026-12-29" in matched_by_date
     assert len(matched_by_date["2026-10-25"]) == 25  # 25-hour DST fallback day
@@ -125,11 +126,11 @@ def test_multi_year_engine_aggregation():
 
     assert "multi_year_summary" in results
     summary = results["multi_year_summary"]
-    assert summary["total_recorded_years"] == 6
+    assert summary["total_recorded_years"] >= 6
     assert summary["total_days"] >= 1880
     assert summary["energy_totals"]["produced_kwh"] > 40000
     assert summary["financial_totals"]["total_savings_sek"] > 0
-    assert len(summary["annual_comparison"]) == 6
+    assert len(summary["annual_comparison"]) == summary["total_recorded_years"]
 
     assert "hardware_eras" in results
     assert len(results["hardware_eras"]) == 3

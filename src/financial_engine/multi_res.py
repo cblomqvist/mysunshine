@@ -87,7 +87,6 @@ class SonnenHourlyIngestor:
                 reader = csv.DictReader(f)
                 required_cols = {
                     "timestamp",
-                    "measurements_count",
                     "produced_energy",
                     "consumed_energy",
                     "battery_charged_energy",
@@ -119,7 +118,8 @@ class SonnenHourlyIngestor:
                         continue
                     ts = datetime.fromisoformat(ts_str)
                     norm_utc = cls._normalize_dt(ts)
-                    m_count = int(row.get("measurements_count", 60))
+                    raw_mc = row.get("measurements_count")
+                    m_count = int(raw_mc) if raw_mc not in (None, "") else 60
 
                     # Wh to kWh conversion (/ 1000.0)
                     record = HourlyEnergyRecord(

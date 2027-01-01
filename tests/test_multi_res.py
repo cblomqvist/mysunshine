@@ -89,6 +89,23 @@ class TestSonnenHourlyIngestor:
         records = SonnenHourlyIngestor.parse_directory("data")
         assert len(records) >= 1296
 
+    def test_parse_7col_cloud_v2_csv(self, tmp_path):
+        csv_path = tmp_path / "sonnen_energy_data_2027-01-01.csv"
+        csv_path.write_text(
+            "timestamp,produced_energy,consumed_energy,battery_charged_energy,"
+            "battery_discharged_energy,grid_feedin_energy,grid_purchase_energy\n"
+            "2026-12-02T00:00:00+01:00,0,469,0,0,0,467\n"
+            "2026-12-02T01:00:00+01:00,2,442,0,0,0,440\n",
+            encoding="utf-8",
+        )
+        records = SonnenHourlyIngestor.parse_csv(str(csv_path))
+        assert len(records) == 2
+        assert records[0].measurements_count == 60
+        assert pytest.approx(records[0].consumed_kwh, 1e-6) == 0.469
+        assert pytest.approx(records[0].grid_purchase_kwh, 1e-6) == 0.467
+        assert records[1].measurements_count == 60
+        assert pytest.approx(records[1].produced_kwh, 1e-6) == 0.002
+
     def test_file_not_found(self):
         with pytest.raises(FileNotFoundError):
             SonnenHourlyIngestor.parse_csv("non_existent_file.csv")
@@ -328,7 +345,7 @@ class TestHighResAnalyzer:
     def test_calibrate_diurnal_profiles_and_121d_variance(self, sample_tariff):
         """Verify empirical diurnal calibration on 4,009-hour dataset and <1% Actual Net Cost variance."""
         records = SonnenHourlyIngestor.parse_directory("data")
-        assert len(records) == 4009
+        assert len(records) >= 4009
         profiles = SonnenHourlyIngestor.calibrate_diurnal_profiles(records)
         for key in (
             "load_weights",
