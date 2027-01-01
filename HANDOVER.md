@@ -12,20 +12,20 @@
 
 ## 1. Current Status & Active Milestone
 
-* **Active Phase**: **Sonnen Cloud High-Res Data Retrieval — Part 1 (`data/` Reorganization) Completed, Proceeding to Part 2 CLI** (`feature/sonnen-data-retrieval`)
-* **Current Branch**: `feature/sonnen-data-retrieval` (rebased onto `main` @ `a45dba1` after `feat/improve-gui` merged)
-* **Pre-Push Validation State**: **100% Green** (`64 passed, 1 hardware test skipped` across `65 collected tests`, 0 critical flake8 errors, 20 pre-existing advisory warnings).
+* **Active Phase**: **Sonnen Cloud High-Res Data Retrieval — Live-Verified & Full-Year 2026 (`365` Days) Ingested** (`feature/sonnen-data-retrieval`)
+* **Current Branch**: `feature/sonnen-data-retrieval` (rebased onto `main` @ `a45dba1`, Part 1 at `6a68bad`)
+* **Pre-Push Validation State**: **100% Green** (`77 passed, 1 hardware test skipped` across `78 collected tests`, 0 critical flake8 errors, 20 pre-existing advisory warnings).
 
 ---
 
 ## 2. Completed Work Summary (Sonnen Cloud Design, GUI Overhaul, Dec 30 Data Update & Milestones 5.5–7)
 
-### A. Sonnen Cloud High-Res Data Retrieval & `data/` Reorganization (`feature/sonnen-data-retrieval` — Part 1 Completed Jan 1, 2027)
+### A. Sonnen Cloud High-Res Data Retrieval & `data/` Reorganization (`feature/sonnen-data-retrieval` — Live-Verified Jan 1, 2027)
 1. **Locked Design Decisions**:
    * **Data Source & Scope**: Sonnen Cloud API (`my.sonnen.de` backend, matching the web portal and mobile app); **hourly hi-res export only** (rolling ~30-day window); **download-only** (no auto git commit/push, no spot-price fetch, no dashboard re-bake).
    * **Transport & Auth**: Pure Python HTTP via `requests` (zero browser/Playwright overhead). Single Sonnen system; email + password (no 2FA) configured via `.env` / env vars (`SONNEN_CLOUD_EMAIL`, `SONNEN_CLOUD_PASSWORD`, optional `SONNEN_SITE_ID`, plus optional `--env-file` / CLI overrides).
    * **CLI Packaging & Storage**: Standalone Python CLI (`fetch_sonnen_data.py` + `src/sonnen_cloud/`) matching `fetch_prices.py`, for user-managed scheduling on an always-on home server/NAS/Raspberry Pi/Docker host. Saves periodic overlapping snapshots named `sonnen_energy_data_YYYY-MM-DD.csv` (using the **download/run date**) to `data/sonnen/hourly/` by default (configurable via `--output-dir` / `-o` or `SONNEN_OUTPUT_DIR`).
-   * **Validation, Reliability & Observability (v1)**: Download to temp file → verify all 8 required Sonnen CSV headers (`timestamp`, `measurements_count`, `produced_energy`, `consumed_energy`, `battery_charged_energy`, `battery_discharged_energy`, `grid_feedin_energy`, `grid_purchase_energy`) + non-empty parseable hourly rows → retry with backoff on transient network/5xx errors → **atomically overwrite** target on same-day re-run. Structured logs + non-zero exit codes only in v1 (Gmail/Google Chat alerts deferred).
+   * **Validation, Reliability & Observability (v1)**: Download to temp file → verify all 7 core Sonnen CSV headers (`timestamp`, `produced_energy`, `consumed_energy`, `battery_charged_energy`, `battery_discharged_energy`, `grid_feedin_energy`, `grid_purchase_energy`; `measurements_count` optional, defaulting to `60` in `SonnenHourlyIngestor`) + non-empty parseable hourly rows → retry with backoff on transient network/5xx errors → **atomically overwrite** target on same-day re-run (saving invalid payloads to `<target_path>.failed` for troubleshooting and removing stale `.failed` files on success). Structured logs + non-zero exit codes only in v1 (Gmail/Google Chat alerts deferred).
 2. **Completed Part 1 — `data/` Directory Reorganization** (`data/prices/` and baked `data/dashboard_data.*` / `data/report_*.json` kept in place):
    * `data/sonnen/hourly/`: moved & ISO-renamed the 8 existing hourly CSVs (`sonnen_energy_data_2026-08-16.csv` … `sonnen_energy_data_2026-12-30.csv`).
    * `data/sonnen/daily/`: moved the 6 annual daily CSVs (`sonnen_energy_data_2021.csv` … `sonnen_energy_data_2026.csv`).
@@ -37,6 +37,18 @@
 4. **Completed Prerequisite — Redacted `my.sonnen.de` Chrome DevTools Network Capture**:
    * Confirmed OAuth 2.0 Authorization Code + PKCE (`S256`) on `https://account.sonnen.de` (`/oauth/authorize` → Rails form `POST /users/sign_in` with CSRF `authenticity_token` → `POST /oauth/token`).
    * Confirmed JSON:API endpoints on `https://my-api.sonnen.de`: `GET /v1/users/me`, `GET /v1/users/{id}/sites?include=battery_systems&page[limit]=10&page[number]=1`, and `GET /v2/sites/{site_id}/statistics.csv` (`Authorization: Bearer <token>`, `filter[resolution]=1-hour`, 6 energy fields).
+5. **Implemented Part 2 — Pure-HTTP Sonnen Cloud Client & Standalone CLI**:
+   * Added `src/sonnen_cloud/__init__.py` and `src/sonnen_cloud/client.py` (OAuth2 PKCE `S256`, Rails CSRF parser, redirect-hop code extraction, JSON:API user/site discovery, `Europe/Stockholm` CET/CEST midnight windowing with Windows fallback, 7-column core CSV validation with optional `measurements_count`, `.failed` troubleshooting dump with auto-cleanup on success, exponential backoff retries on transient errors/5xx, atomic sibling temp-file write + same-day overwrite, zero secret logging).
+   * Added standalone CLI `fetch_sonnen_data.py` (`--env-file`, `-o/--output-dir`, `--days`, `--start/--end`, `--run-date`, `--email`, `--password`, `--site-id`, `--timeout`, `--retries`, `-v/--verbose`; exit codes `0/1/2/3/4`).
+   * Updated `.env.example` and `README.md`; added 12 offline mocked tests in `tests/test_sonnen_cloud.py` and 1 7-column ingestion test in `tests/test_multi_res.py`.
+   * Relaxed dataset-size assertions in `test_dashboard_data.py`, `test_forecast_engine.py`, `test_multi_res.py`, and `test_multi_year.py` to monotonic lower bounds (`>=`) so future data ingestion never breaks tests.
+6. **Live Verification & Full-Year 2026 Completion (`sonnen_energy_data_2027-01-01.csv` — Jan 1, 2027)**:
+   * Live run `py -3.15 fetch_sonnen_data.py` succeeded (exit code `0`, `721` hourly rows `2026-12-02` → `2027-01-01`, `31,106` bytes saved to `data/sonnen/hourly/sonnen_energy_data_2027-01-01.csv`).
+   * Appended complete 24-hour daily aggregates for `2026-12-30` and `2026-12-31` into `data/sonnen/daily/sonnen_energy_data_2026.csv` (**`365` days** — full year 2026 complete; **`2,191` total days** across `2021–2026`).
+   * Re-baked `data/dashboard_data.json` & `data/dashboard_data.js` (`4,057` hours / `169` high-res days `2026-07-16` → `2026-12-31`):
+     * **2026 Full Year**: `8,456.2 kWh` PV, `6,817.6 kWh` load, **`9,685.65 SEK`** total savings, **`+1,369.80 SEK`** battery marginal value.
+     * **2021–2026 Cumulative**: **`72,345.65 SEK`** total savings (**`22.97%`** of `315,000 SEK` Net Capex recouped).
+     * **169-Day Backtest Upside**: **`+280.95 SEK`** Oracle / **`+224.66 SEK`** Out-of-Sample Predictive / **`+505.53 SEK`** vs Raw Sonnen CT (`49` pre-charge days, `7` smart-hold days).
 
 ### B. Widescreen GUI Overhaul & Multi-Day High-Res Dispatch Explorer (`feat/improve-gui` — Nov 28 – Dec 30, 2026)
 1. **Fluid Widescreen Dashboard Layout & Collapsible Panels (`index.html`, `style.css`, `app.js`)**:
@@ -85,8 +97,9 @@
 ## 3. Next Prioritized Steps & Copy-Paste Session Prompt
 
 ### Next Prioritized Steps
-1. **Implement `feature/sonnen-data-retrieval` Part 2 — Sonnen Cloud CLI** *(in progress)*:
-   * Build `src/sonnen_cloud/` and `fetch_sonnen_data.py` using `requests` (OAuth2 PKCE + JSON:API), update `.env.example` and `README.md`, add mocked unit tests in `tests/test_sonnen_cloud.py`, verify live against `my.sonnen.de`, and open PR to `main`.
+1. **Commit Part 2 + Full-Year 2026 Data & Open PR (`feature/sonnen-data-retrieval` → `main`)**:
+   * Commit the Sonnen Cloud CLI (`src/sonnen_cloud/`, `fetch_sonnen_data.py`), resilient test bounds, and full-year 2026 dataset (`sonnen_energy_data_2027-01-01.csv`, 365-day `sonnen_energy_data_2026.csv`, re-baked `dashboard_data.*`).
+   * Optionally add a dedicated Python helper script to aggregate newly downloaded hourly CSVs into annual daily CSVs and re-bake dashboard data without ad-hoc command lines.
 2. **Resume Hardware Phase 3 Roadmap (Milestones 7.5 → 8 → 9)**:
    * **Milestone 7.5 (`feat/m7.5-sonnen-live-read-probe`)**: Provision `SONNEN_API_TOKEN` & `HA_TOKEN`, run live `/api/v2/status` probe, and complete 7-day read-only Phase A telemetry burn-in.
    * **Milestone 8 (`feat/m8-supervised-precharge-staging`)**: Build `run_ha_shadow_sync.py` and run supervised Phase B/C pre-charge and fault-injection drills.

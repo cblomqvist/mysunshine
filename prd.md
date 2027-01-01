@@ -48,7 +48,7 @@ Postpone active battery hardware control until historical calculations and predi
   * **2023 (Sep–Dec)**: 11 kWh SonnenBatterie 10 (`data/sonnen/daily/sonnen_energy_data_2023.csv`).
   * **2024 (Full Year)**: 11 kWh (Jan–Aug) transitioning to 22 kWh (Sep 9+) (`data/sonnen/daily/sonnen_energy_data_2024.csv` and `data/eem/eem-yearly-costs-2024-2026.csv`).
   * **2025 (Full Year)**: 22 kWh dual module full year (`data/sonnen/daily/sonnen_energy_data_2025.csv`).
-  * **2026 (Full YTD + 167-day High-Res)**: 363-day continuous operational record + 167-day high-resolution hourly/quarterly time-series (`data/sonnen/hourly/sonnen_energy_data_YYYY-MM-DD.csv`).
+  * **2026 (Full Year + 169-day High-Res)**: Complete 365-day operational record (`data/sonnen/daily/sonnen_energy_data_2026.csv`) + 169-day / 4,057-hour high-resolution time-series (`2026-07-16` to `2026-12-31`, `data/sonnen/hourly/sonnen_energy_data_YYYY-MM-DD.csv`).
 * **Execution & Data Hub**:
   * Primary: **Home Assistant Green** (local polling, long-term statistics storage, automation hub).
   * Fallback / Analysis Host: Dedicated Ubuntu laptop running 24/7.
@@ -266,7 +266,7 @@ flowchart TD
     end
 
     subgraph Data Automation & Storage Hygiene
-        sonnen_dl_branch["feature/sonnen-data-retrieval (Part 1 Done — Part 2 CLI In Progress)"] -->|Planned| main
+        sonnen_dl_branch["feature/sonnen-data-retrieval (Live-Verified — Ready for PR)"] -->|Planned| main
     end
 
     main -->|Auto Deploy| pages["GitHub Pages Live App"]
@@ -360,8 +360,8 @@ flowchart TD
 
 ---
 
-### Feature Track: Automated Sonnen Cloud High-Resolution Data Retrieval & `data/` Reorganization (`feature/sonnen-data-retrieval` — Part 1 Done, Part 2 In Progress)
-* **Branch**: `feature/sonnen-data-retrieval` (rebased onto `main` @ `a45dba1` after `feat/improve-gui` merged)
+### Feature Track: Automated Sonnen Cloud High-Resolution Data Retrieval & `data/` Reorganization (`feature/sonnen-data-retrieval` — Part 1 Committed, Part 2 Live-Verified)
+* **Branch**: `feature/sonnen-data-retrieval` (rebased onto `main` @ `a45dba1`; Part 1 committed as `6a68bad`)
 * **Objective**: Replace manual ~4-week Sonnen mobile app CSV exports with a standalone Python CLI (`fetch_sonnen_data.py` + `src/sonnen_cloud/`) that can be scheduled on an always-on home server, NAS, Raspberry Pi, or Docker host.
 * **Data Source & Scope**:
   * **Source**: Sonnen Cloud API (`my.sonnen.de` backend, matching both the web portal and phone app) for exact schema parity and retroactive ~30-day recovery.
@@ -373,7 +373,7 @@ flowchart TD
 * **File Naming, Output Path, Validation & Observability**:
   * **Archive Pattern & Naming**: Periodic overlapping snapshots named `sonnen_energy_data_YYYY-MM-DD.csv` using the **download/run date** in ISO format so files sort chronologically.
   * **Output Directory**: Defaults to `data/sonnen/hourly/` when run from the repository; configurable via `--output-dir` / `-o` or `SONNEN_OUTPUT_DIR`.
-  * **Validation & Idempotency**: Download to a temporary file, verify all 8 required Sonnen CSV headers (`timestamp`, `measurements_count`, `produced_energy`, `consumed_energy`, `battery_charged_energy`, `battery_discharged_energy`, `grid_feedin_energy`, `grid_purchase_energy`) and non-empty parseable hourly rows, retry with backoff on transient network/5xx errors, then **atomically overwrite** the target file if re-run on the same day.
+  * **Validation & Idempotency**: Download to a temporary file, verify all 7 core Sonnen CSV headers (`timestamp`, `produced_energy`, `consumed_energy`, `battery_charged_energy`, `battery_discharged_energy`, `grid_feedin_energy`, `grid_purchase_energy`; `measurements_count` is optional and defaults to `60` in `SonnenHourlyIngestor`) and non-empty parseable hourly rows, retry with backoff on transient network/5xx errors, then **atomically overwrite** the target file if re-run on the same day. Invalid responses are saved to `<target_path>.failed` (ignored by `SonnenHourlyIngestor.find_hourly_files()`) for troubleshooting and cleaned up automatically on the next successful download.
   * **Observability (v1)**: Structured logs and clear non-zero exit codes only (optional Gmail App Password / Google Chat alerting deferred past v1).
 * **`data/` Directory Reorganization**:
   * `data/sonnen/hourly/`: Move and rename the 8 existing hourly exports from `sonnen_energy_data_<Day>_<Mon>_<DD>_<YYYY>.csv` to ISO format (`sonnen_energy_data_2026-08-16.csv` through `sonnen_energy_data_2026-12-30.csv`).
