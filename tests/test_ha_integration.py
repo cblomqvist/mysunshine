@@ -402,7 +402,7 @@ class TestHomeAssistantIntegration(unittest.TestCase):
             safety_gate_status="UNLOCKED_ACTIVE_CONTROL",
             blocked_reason="",
             actuation_semantics="CONFIRMED_SONNEN_API_V2",
-            idempotency_key="0123456789abcdef", # gitleaks:allow -- deterministic test fixture, not a credential
+            idempotency_key="0123456789abcdef",  # gitleaks:allow -- deterministic test fixture, not a credential
         )
         res_unreg = bridge.execute_sonnen_command(
             unregistered_cmd,

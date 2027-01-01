@@ -44,11 +44,11 @@ Postpone active battery hardware control until historical calculations and predi
   * **Total Net Capex (Actual Out-of-Pocket)**: ~**315,000 SEK** (165,000 SEK Solar Net + 150,000 SEK Battery Net).
   * **Gross Total System Cost (Pre-Subsidy)**: ~**506,250 SEK** (~206,250 SEK Solar Gross + ~300,000 SEK Battery Gross).
 * **Historical Data Coverage**:
-  * **2021–2023 (Aug)**: Solar Only period (`data/sunnyportal-sma-inverter-data-2026-10-24.csv` and `data/eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv`).
-  * **2023 (Sep–Dec)**: 11 kWh SonnenBatterie 10 (`data/sonnen_energy_data_2023.csv`).
-  * **2024 (Full Year)**: 11 kWh (Jan–Aug) transitioning to 22 kWh (Sep 9+) (`data/sonnen_energy_data_2024.csv` and `data/eem-yearly-costs-2024-2026.csv`).
-  * **2025 (Full Year)**: 22 kWh dual module full year (`data/sonnen_energy_data_2025.csv`).
-  * **2026 (Full YTD + 94-day High-Res)**: 242-day continuous operational record + 94-day high-resolution hourly/quarterly time-series (July 16 – Oct 17, 2026).
+  * **2021–2023 (Aug)**: Solar Only period (`data/sma/sunnyportal-sma-inverter-data-2026-10-24.csv` and `data/eem/eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv`).
+  * **2023 (Sep–Dec)**: 11 kWh SonnenBatterie 10 (`data/sonnen/daily/sonnen_energy_data_2023.csv`).
+  * **2024 (Full Year)**: 11 kWh (Jan–Aug) transitioning to 22 kWh (Sep 9+) (`data/sonnen/daily/sonnen_energy_data_2024.csv` and `data/eem/eem-yearly-costs-2024-2026.csv`).
+  * **2025 (Full Year)**: 22 kWh dual module full year (`data/sonnen/daily/sonnen_energy_data_2025.csv`).
+  * **2026 (Full Year + 169-day High-Res)**: Complete 365-day operational record (`data/sonnen/daily/sonnen_energy_data_2026.csv`) + 169-day / 4,057-hour high-resolution time-series (`2026-07-16` to `2026-12-31`, `data/sonnen/hourly/sonnen_energy_data_YYYY-MM-DD.csv`).
 * **Execution & Data Hub**:
   * Primary: **Home Assistant Green** (local polling, long-term statistics storage, automation hub).
   * Fallback / Analysis Host: Dedicated Ubuntu laptop running 24/7.
@@ -139,6 +139,11 @@ All external API endpoints, local hardware URLs, and private security tokens are
   * `HA_URL` & `HA_TOKEN`: Home Assistant Green base URL and optional Long-Lived Access Token.
   * `SONNEN_URL` & `SONNEN_API_TOKEN`: SonnenBatterie 10 local API base URL & token.
   * `SMA_URL`: SMA Inverter Webconnect URL.
+* **Sonnen Cloud Portal Credentials (`feature/sonnen-data-retrieval`, planned)**:
+  * `SONNEN_CLOUD_EMAIL` & `SONNEN_CLOUD_PASSWORD`: Sonnen Cloud (`my.sonnen.de`) account credentials for automated hi-res CSV retrieval (email + password only, no 2FA).
+  * `SONNEN_SITE_ID` *(optional)*: Explicit site/battery ID override if auto-discovery is not desired.
+  * `SONNEN_OUTPUT_DIR` *(optional)*: Target folder override (defaults to `data/sonnen/hourly/` when run from the repository).
+  * Kept strictly in local `.env` / server environment variables — never committed to Git or exposed client-side.
 * A template [` .env.example `](file:///C:/Users/chris/.gemini/antigravity-ide/scratch/mysunshine/.env.example) is committed to version control to provide the full configuration schema.
 
 ---
@@ -260,6 +265,10 @@ flowchart TD
         m9_branch["feat/m9-unattended-dispatch-daemon (Scheduled Daemon)"] -->|Planned| main
     end
 
+    subgraph Data Automation & Storage Hygiene
+        sonnen_dl_branch["feature/sonnen-data-retrieval (Live-Verified — Ready for PR)"] -->|Planned| main
+    end
+
     main -->|Auto Deploy| pages["GitHub Pages Live App"]
 ```
 
@@ -348,6 +357,40 @@ flowchart TD
 * **Deliverables**:
   * `9.1 Unattended Scheduled Dispatch Service`: Production systemd/Home Assistant add-on runner after Milestone 8 operator sign-off, with automated rollback to permanent Shadow-Only mode on any rollback trigger.
   * `9.2 Optional Direct PEAK_DISCHARGE Evaluation`: Hardware evaluation of whether `POST /api/v2/setpoint/discharge/<watts>` can track dynamic household load without grid export; until proven, `PEAK_DISCHARGE` remains permanently passive (`EM_OperatingMode=2`).
+
+---
+
+### Feature Track: Automated Sonnen Cloud High-Resolution Data Retrieval & `data/` Reorganization (`feature/sonnen-data-retrieval` — Part 1 Committed, Part 2 Live-Verified)
+* **Branch**: `feature/sonnen-data-retrieval` (rebased onto `main` @ `a45dba1`; Part 1 committed as `6a68bad`)
+* **Objective**: Replace manual ~4-week Sonnen mobile app CSV exports with a standalone Python CLI (`fetch_sonnen_data.py` + `src/sonnen_cloud/`) that can be scheduled on an always-on home server, NAS, Raspberry Pi, or Docker host.
+* **Data Source & Scope**:
+  * **Source**: Sonnen Cloud API (`my.sonnen.de` backend, matching both the web portal and phone app) for exact schema parity and retroactive ~30-day recovery.
+  * **Resolution Scope**: **Hourly hi-res export only** (focused on the rolling 4-week window).
+  * **Pipeline Scope**: **Download-only** (no automated git commit/push, no spot-price fetch, and no dashboard re-bake).
+* **Transport & Authentication**:
+  * **Transport**: Pure Python HTTP via `requests` (matching `requirements.txt`), falling back to Playwright only if JS/anti-bot protection blocks pure HTTP.
+  * **Authentication**: Single Sonnen system; email + password login (no 2FA) configured via `.env` / environment variables (`SONNEN_CLOUD_EMAIL`, `SONNEN_CLOUD_PASSWORD`, optional `SONNEN_SITE_ID` override, plus optional `--env-file` / CLI overrides).
+* **File Naming, Output Path, Validation & Observability**:
+  * **Archive Pattern & Naming**: Periodic overlapping snapshots named `sonnen_energy_data_YYYY-MM-DD.csv` using the **download/run date** in ISO format so files sort chronologically.
+  * **Output Directory**: Defaults to `data/sonnen/hourly/` when run from the repository; configurable via `--output-dir` / `-o` or `SONNEN_OUTPUT_DIR`.
+  * **Validation & Idempotency**: Download to a temporary file, verify all 7 core Sonnen CSV headers (`timestamp`, `produced_energy`, `consumed_energy`, `battery_charged_energy`, `battery_discharged_energy`, `grid_feedin_energy`, `grid_purchase_energy`; `measurements_count` is optional and defaults to `60` in `SonnenHourlyIngestor`) and non-empty parseable hourly rows, retry with backoff on transient network/5xx errors, then **atomically overwrite** the target file if re-run on the same day. Invalid responses are saved to `<target_path>.failed` (ignored by `SonnenHourlyIngestor.find_hourly_files()`) for troubleshooting and cleaned up automatically on the next successful download.
+  * **Observability (v1)**: Structured logs and clear non-zero exit codes only (optional Gmail App Password / Google Chat alerting deferred past v1).
+* **`data/` Directory Reorganization**:
+  * `data/sonnen/hourly/`: Move and rename the 8 existing hourly exports from `sonnen_energy_data_<Day>_<Mon>_<DD>_<YYYY>.csv` to ISO format (`sonnen_energy_data_2026-08-16.csv` through `sonnen_energy_data_2026-12-30.csv`).
+  * `data/sonnen/daily/`: Move the 6 annual daily CSVs (`sonnen_energy_data_2021.csv` – `sonnen_energy_data_2026.csv`).
+  * `data/eem/`: Move `eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv` and `eem-yearly-costs-2024-2026.csv`.
+  * `data/sma/`: Move `sunnyportal-sma-inverter-data-2026-10-24.csv`.
+  * **Keep in place**: `data/prices/`, `data/runtime/`, and baked artifacts (`data/dashboard_data.json`, `data/dashboard_data.js`, `data/report_*.json`) so GitHub Pages and `app.js` require no path changes.
+  * **Code & Test Updates**: Update all Python readers, CLIs, and tests (`src/financial_engine/multi_res.py`, `multi_year.py`, `solar_ingestor.py`, `tariff_audit.py`, `calculator_2025.py`, `generate_dashboard_data.py`, `calc_2025_roi.py`, `calc_30d_roi.py`, and `tests/`).
+* **Verified Protocol Discovery (`my.sonnen.de` Chrome DevTools Capture — Completed Jan 1, 2027)**:
+  * **OAuth 2.0 Authorization Code + PKCE (`S256`)** via `https://account.sonnen.de`:
+    1. `GET /oauth/authorize` (`client_id`, `response_type=code`, `redirect_uri=https://my.sonnen.de/`, `code_challenge`, `code_challenge_method=S256`, `nonce`, `locale=en`) → Rails sign-in form (`/users/sign_in`) with CSRF `authenticity_token`.
+    2. `POST /users/sign_in` (`authenticity_token`, `user[email]`, `user[password]`, `user[remember_me]=0`) → redirects back to `https://my.sonnen.de/?code=...`.
+    3. `POST /oauth/token` (`grant_type=authorization_code`, `code`, `client_id`, `redirect_uri`, `code_verifier`) → returns `Bearer` `access_token`.
+  * **JSON:API REST (`https://my-api.sonnen.de`)**:
+    4. `GET /v1/users/me` → `data.id` (`<USER_ID>`).
+    5. `GET /v1/users/<USER_ID>/sites?include=battery_systems&page[limit]=10&page[number]=1` → `data[0].id` (`<SITE_ID>`).
+    6. `GET /v2/sites/<SITE_ID>/statistics.csv?filter[start_at]=...&filter[end_at]=...&filter[resolution]=1-hour&filter[fields]=produced_energy,consumed_energy,battery_charged_energy,battery_discharged_energy,grid_feedin_energy,grid_purchase_energy` (`Authorization: Bearer <token>`).
 
 ---
 
@@ -454,7 +497,7 @@ flowchart LR
 ### 2. API Key Security & Zero Client-Side Secret Exposure Architecture
 
 > [!CAUTION]
-> **Strict Security Boundary**: Private API keys (`ENTSOE_API_KEY`, `TIBBER_API_TOKEN`, Home Assistant tokens) **must NEVER be shipped to, embedded in, or called directly from client-side JavaScript** deployed on public GitHub Pages.
+> **Strict Security Boundary**: Private API keys and credentials (`ENTSOE_API_KEY`, `TIBBER_API_TOKEN`, `SONNEN_CLOUD_EMAIL`, `SONNEN_CLOUD_PASSWORD`, Home Assistant tokens) **must NEVER be shipped to, embedded in, or called directly from client-side JavaScript** deployed on public GitHub Pages.
 
 ### 4. Mandatory Pre-Commit & Pre-Push Verification Routine
 

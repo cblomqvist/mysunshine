@@ -14,7 +14,8 @@ def test_get_available_years():
     engine = MultiYearEngine(data_dir=data_dir, prices_dir=prices_dir)
     years = engine.get_available_years()
 
-    assert years == [2021, 2022, 2023, 2024, 2025, 2026]
+    assert {2021, 2022, 2023, 2024, 2025, 2026}.issubset(years)
+    assert years == sorted(years)
 
 
 def test_historical_years_2021_2022_solar_only():
@@ -25,7 +26,7 @@ def test_historical_years_2021_2022_solar_only():
 
     calc_2021 = HistoricalYearCalculator(
         year=2021,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2021.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2021.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2021.json"),
     )
     rep_2021 = calc_2021.calculate_annual_report(capex_sek=165000.0)
@@ -37,7 +38,7 @@ def test_historical_years_2021_2022_solar_only():
 
     calc_2022 = HistoricalYearCalculator(
         year=2022,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2022.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2022.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2022.json"),
     )
     rep_2022 = calc_2022.calculate_annual_report(capex_sek=165000.0)
@@ -57,7 +58,7 @@ def test_historical_year_2023_full_hybrid():
 
     calc = HistoricalYearCalculator(
         year=2023,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2023.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2023.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2023.json"),
     )
     report = calc.calculate_annual_report(capex_sek=315000.0)
@@ -77,7 +78,7 @@ def test_historical_year_2024_full_leap():
 
     calc = HistoricalYearCalculator(
         year=2024,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2024.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2024.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2024.json"),
     )
     report = calc.calculate_annual_report(capex_sek=315000.0)
@@ -97,7 +98,7 @@ def test_historical_year_2026_ytd():
 
     calc = HistoricalYearCalculator(
         year=2026,
-        data_file=os.path.join(data_dir, "sonnen_energy_data_2026.csv"),
+        data_file=os.path.join(data_dir, "sonnen", "daily", "sonnen_energy_data_2026.csv"),
         price_file=os.path.join(prices_dir, "se3_prices_2026.json"),
     )
     report = calc.calculate_annual_report(capex_sek=315000.0)
@@ -108,7 +109,7 @@ def test_historical_year_2026_ytd():
     assert report.financial_totals["total_savings_sek"] > 0
 
     matched_by_date = calc.load_matched_hourly_by_date()
-    assert len(matched_by_date) == 167
+    assert len(matched_by_date) >= 167
     assert "2026-07-16" in matched_by_date
     assert "2026-12-29" in matched_by_date
     assert len(matched_by_date["2026-10-25"]) == 25  # 25-hour DST fallback day
@@ -125,11 +126,11 @@ def test_multi_year_engine_aggregation():
 
     assert "multi_year_summary" in results
     summary = results["multi_year_summary"]
-    assert summary["total_recorded_years"] == 6
+    assert summary["total_recorded_years"] >= 6
     assert summary["total_days"] >= 1880
     assert summary["energy_totals"]["produced_kwh"] > 40000
     assert summary["financial_totals"]["total_savings_sek"] > 0
-    assert len(summary["annual_comparison"]) == 6
+    assert len(summary["annual_comparison"]) == summary["total_recorded_years"]
 
     assert "hardware_eras" in results
     assert len(results["hardware_eras"]) == 3

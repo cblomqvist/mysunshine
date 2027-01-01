@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime
-from typing import List, Optional, Dict
+from typing import Dict, List, Optional, Tuple
 from .base import PricePoint, PriceProvider
 from .cache import PriceCache
 from .elering import EleringPriceProvider
@@ -33,6 +33,28 @@ class PriceManager:
             "elprisetjustnu": ElprisetjustnuPriceProvider(),
             "elering": EleringPriceProvider(),
         }
+
+    def _resolve_providers(self, provider_name: Optional[str]) -> List[Tuple[str, PriceProvider]]:
+        """Resolve ordered list of (name, provider) pairs for fetching prices."""
+        if provider_name:
+            p_name_lower = provider_name.lower().replace("-", "_")
+            if p_name_lower not in self.providers:
+                raise ValueError(
+                    f"Unknown provider '{provider_name}'. Available: {list(self.providers.keys())}"
+                )
+            return [(p_name_lower, self.providers[p_name_lower])]
+
+        # Default priority order: ENTSO-E -> Tibber -> Energy-Charts -> Elprisetjustnu -> Elering
+        priority_order = ["entsoe", "tibber", "energy_charts", "elprisetjustnu", "elering"]
+        active_providers = [
+            (name, self.providers[name])
+            for name in priority_order
+            if name in self.providers
+        ]
+        for name, provider in self.providers.items():
+            if name not in priority_order:
+                active_providers.append((name, provider))
+        return active_providers
 
     def get_prices(
         self,
@@ -66,24 +88,7 @@ class PriceManager:
                 return cached
 
         # 2. Determine provider order
-        if provider_name:
-            p_name_lower = provider_name.lower().replace("-", "_")
-            if p_name_lower not in self.providers:
-                raise ValueError(
-                    f"Unknown provider '{provider_name}'. Available: {list(self.providers.keys())}"
-                )
-            active_providers = [(p_name_lower, self.providers[p_name_lower])]
-        else:
-            # Default priority order: ENTSO-E -> Tibber -> Energy-Charts -> Elprisetjustnu -> Elering
-            priority_order = ["entsoe", "tibber", "energy_charts", "elprisetjustnu", "elering"]
-            active_providers = [
-                (name, self.providers[name])
-                for name in priority_order
-                if name in self.providers
-            ]
-            for name, provider in self.providers.items():
-                if name not in priority_order:
-                    active_providers.append((name, provider))
+        active_providers = self._resolve_providers(provider_name)
 
         # 3. Attempt providers in order
         errors = []

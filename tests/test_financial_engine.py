@@ -133,7 +133,7 @@ class TestYear2025Calculator(unittest.TestCase):
 
     def setUp(self):
         self.calculator = Year2025Calculator(
-            data_file="data/sonnen_energy_data_2025.csv",
+            data_file="data/sonnen/daily/sonnen_energy_data_2025.csv",
             price_file="data/prices/se3_prices_2025.json",
         )
 

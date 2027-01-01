@@ -112,6 +112,24 @@ class EEMMeterIngestor:
                     return os.path.join(parent, entry)
         return filepath
 
+    def _read_target_meter_readings(self) -> Dict[str, Tuple[float, float, str]]:
+        """Read UTF-16LE EEM CSV rows matching TARGET_METER into a date-keyed dict."""
+        readings_by_date: Dict[str, Tuple[float, float, str]] = {}
+        with open(self.filepath, "r", encoding="utf-16le") as f:
+            reader = csv.reader(f, delimiter=";")
+            for row in reader:
+                if not row or len(row) < 7 or row[0].strip() != self.TARGET_METER:
+                    continue
+                date_str = row[1].strip()
+                try:
+                    stand = float(row[2].replace(",", "."))
+                    diff = float(row[4].replace(",", "."))
+                    note = row[6].strip()
+                    readings_by_date[date_str] = (stand, diff, note)
+                except ValueError:
+                    continue
+        return readings_by_date
+
     def parse_monthly_exports(self) -> Dict[int, Dict[int, float]]:
         """Parse UTF-16LE EEM meter readings CSV and return exported kWh per month.
 
@@ -125,27 +143,7 @@ class EEMMeterIngestor:
         if not os.path.exists(self.filepath):
             raise FileNotFoundError(f"EEM meter readings file not found: {self.filepath}")
 
-        # Map each reading date to (stand, diff, note)
-        readings_by_date: Dict[str, Tuple[float, float, str]] = {}
-
-        with open(self.filepath, "r", encoding="utf-16le") as f:
-            reader = csv.reader(f, delimiter=";")
-            for row in reader:
-                if not row or len(row) < 7:
-                    continue
-                meter_id = row[0].strip()
-                if meter_id != self.TARGET_METER:
-                    continue
-
-                date_str = row[1].strip()
-                try:
-                    stand = float(row[2].replace(",", "."))
-                    diff = float(row[4].replace(",", "."))
-                    note = row[6].strip()
-                    readings_by_date[date_str] = (stand, diff, note)
-                except ValueError:
-                    continue
-
+        readings_by_date = self._read_target_meter_readings()
         exports_by_year: Dict[int, Dict[int, float]] = {}
 
         # Scan across recorded years (2021 through 2026)
@@ -153,15 +151,8 @@ class EEMMeterIngestor:
             month_exports: Dict[int, float] = {}
             for m in range(1, 13):
                 # The reading date for month m is (m+1)-01 in year, or 01-01 of (year+1) for December
-                if m < 12:
-                    reading_date = f"{year}-{m + 1:02d}-01"
-                else:
-                    reading_date = f"{year + 1}-01-01"
-
-                if reading_date in readings_by_date:
-                    month_exports[m] = readings_by_date[reading_date][1]
-                else:
-                    month_exports[m] = 0.0
+                reading_date = f"{year}-{m + 1:02d}-01" if m < 12 else f"{year + 1}-01-01"
+                month_exports[m] = readings_by_date.get(reading_date, (0.0, 0.0, ""))[1]
 
             # Only include year if there was non-zero export recorded
             if any(v > 0 for v in month_exports.values()):
@@ -202,8 +193,14 @@ class SolarEraSynthesizer:
 
     def __init__(self, data_dir: str):
         self.data_dir = data_dir
-        self.sma_path = os.path.join(data_dir, "sunnyportal-sma-inverter-data-2026-10-24.csv")
-        self.eem_path = os.path.join(data_dir, "eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv")
+        sma_sub = os.path.join(data_dir, "sma", "sunnyportal-sma-inverter-data-2026-10-24.csv")
+        eem_sub = os.path.join(data_dir, "eem", "eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv")
+        self.sma_path = sma_sub if os.path.exists(sma_sub) else os.path.join(
+            data_dir, "sunnyportal-sma-inverter-data-2026-10-24.csv"
+        )
+        self.eem_path = eem_sub if os.path.exists(eem_sub) else os.path.join(
+            data_dir, "eem-meter-readings-402520-2026-10-24-20-10-44-5195.csv"
+        )
         self.sma_ingestor = SMAInverterIngestor(self.sma_path)
         self.eem_ingestor = EEMMeterIngestor(self.eem_path)
 
@@ -254,7 +251,9 @@ class SolarEraSynthesizer:
             Path to the written CSV file.
         """
         metrics = self.get_empirical_metrics(year)
-        target_path = output_filepath or os.path.join(self.data_dir, f"sonnen_energy_data_{year}.csv")
+        default_target = os.path.join(self.data_dir, "sonnen", "daily", f"sonnen_energy_data_{year}.csv")
+        target_path = output_filepath or default_target
+        os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
 
         rows = []
         is_leap = calendar.isleap(year)
@@ -332,8 +331,11 @@ class SolarEraSynthesizer:
 
     def synthesize_hybrid_2023_csv(self, output_filepath: Optional[str] = None) -> str:
         """Synthesize full-year 2023 CSV combining Jan 1 - Sep 12 Solar-Only with Sep 13 - Dec 31 Sonnen logs."""
-        target_path = output_filepath or os.path.join(self.data_dir, "sonnen_energy_data_2023.csv")
-        sonnen_2023_path = os.path.join(self.data_dir, "sonnen_energy_data_2023.csv")
+        default_target = os.path.join(self.data_dir, "sonnen", "daily", "sonnen_energy_data_2023.csv")
+        target_path = output_filepath or default_target
+        os.makedirs(os.path.dirname(target_path) or ".", exist_ok=True)
+        legacy_2023_path = os.path.join(self.data_dir, "sonnen_energy_data_2023.csv")
+        sonnen_2023_path = default_target if os.path.exists(default_target) else legacy_2023_path
 
         existing_sonnen = []
         if os.path.exists(sonnen_2023_path):
