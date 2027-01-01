@@ -11,7 +11,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .baseline import (
     BaselineComparisonResult,
@@ -119,16 +119,42 @@ class HistoricalYearCalculator:
         offset = timedelta(hours=2) if (last_sun_mar <= utc_dt < last_sun_oct) else timedelta(hours=1)
         return utc_dt + offset
 
+    @staticmethod
+    def _extract_price_sek(pt: Dict[str, Any]) -> float:
+        """Extract spot price in SEK/kWh from a price point dict."""
+        p_sek = pt.get("price_sek_kwh", pt.get("price_sek_per_kwh"))
+        if p_sek is not None:
+            return p_sek
+        p_ore = pt.get("price_ore_kwh", pt.get("price_ore_per_kwh"))
+        return (p_ore / 100.0) if p_ore is not None else 0.0
+
+    @staticmethod
+    def _aggregate_day_hours(hours_dict: Dict[int, List[float]]) -> Optional[List[float]]:
+        """Aggregate sub-hourly points into exactly 24 hourly averages with forward-fill."""
+        all_points = [p for p_list in hours_dict.values() for p in p_list]
+        if not all_points:
+            return None
+        day_avg = sum(all_points) / len(all_points)
+        hourly: List[float] = []
+        for h in range(24):
+            if hours_dict[h]:
+                hourly.append(sum(hours_dict[h]) / len(hours_dict[h]))
+            elif hourly:
+                hourly.append(hourly[-1])
+            else:
+                hourly.append(day_avg)
+        return hourly
+
     def load_spot_prices_by_date(self) -> Dict[str, List[float]]:
         """Load hourly spot prices indexed by date string (YYYY-MM-DD).
 
         Normalizes timezones to Swedish local time (CET/CEST) and aggregates
         sub-hourly (e.g. 15-minute) price points into 24 hourly averages per day.
         """
-        prices_by_date_hourly: Dict[str, Dict[int, List[float]]] = {}
         if not self.price_file or not os.path.exists(self.price_file):
             return {}
 
+        prices_by_date_hourly: Dict[str, Dict[int, List[float]]] = {}
         try:
             with open(self.price_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -136,38 +162,20 @@ class HistoricalYearCalculator:
             points = data.get("price_points", data) if isinstance(data, dict) else data
             for pt in points:
                 ts_str = pt.get("timestamp")
-                p_sek = pt.get("price_sek_kwh", pt.get("price_sek_per_kwh"))
-                if p_sek is None:
-                    p_ore = pt.get("price_ore_kwh", pt.get("price_ore_per_kwh"))
-                    p_sek = (p_ore / 100.0) if p_ore is not None else 0.0
-                if ts_str:
-                    dt = datetime.fromisoformat(ts_str)
-                    loc_dt = self._to_swedish_local(dt)
-                    d_key = loc_dt.strftime("%Y-%m-%d")
-                    h_int = loc_dt.hour
-                    if d_key not in prices_by_date_hourly:
-                        prices_by_date_hourly[d_key] = {h: [] for h in range(24)}
-                    prices_by_date_hourly[d_key][h_int].append(p_sek)
+                if not ts_str:
+                    continue
+                loc_dt = self._to_swedish_local(datetime.fromisoformat(ts_str))
+                d_key = loc_dt.strftime("%Y-%m-%d")
+                day_hours = prices_by_date_hourly.setdefault(d_key, {h: [] for h in range(24)})
+                day_hours[loc_dt.hour].append(self._extract_price_sek(pt))
         except Exception as e:
             logging.warning("Error reading price file %s: %s", self.price_file, e)
 
-        # Convert to daily 24-hour average lists
         prices_by_date: Dict[str, List[float]] = {}
         for d_key, hours_dict in prices_by_date_hourly.items():
-            all_points = [p for p_list in hours_dict.values() for p in p_list]
-            if not all_points:
-                continue
-            day_avg = sum(all_points) / len(all_points)
-            # Create exactly 24 hourly values
-            hourly = []
-            for h in range(24):
-                if hours_dict[h]:
-                    hourly.append(sum(hours_dict[h]) / len(hours_dict[h]))
-                elif hourly:
-                    hourly.append(hourly[-1])
-                else:
-                    hourly.append(day_avg)
-            prices_by_date[d_key] = hourly
+            hourly = self._aggregate_day_hours(hours_dict)
+            if hourly is not None:
+                prices_by_date[d_key] = hourly
 
         return prices_by_date
 
@@ -204,22 +212,192 @@ class HistoricalYearCalculator:
 
         return {d_key: ms for d_key, ms in grouped.items() if len(ms) >= 23}
 
-    def calculate_annual_report(self, capex_sek: Optional[float] = None) -> AnnualFinancialReport:
-        """Calculate complete annual report for the configured year."""
-        if not os.path.exists(self.data_file):
-            raise FileNotFoundError(f"Data file not found: {self.data_file}")
+    def _calculate_actual_hourly_costs(
+        self,
+        date_key: str,
+        is_solar_only: bool,
+        b2_imp_cost: float,
+        b2_exp_rev: float,
+        matched_hourly_by_date: Dict[str, List[MatchedHourlyInterval]],
+        day_prices: List[float],
+        consumed_kwh: float,
+        produced_kwh: float,
+        purchase_kwh: float,
+        feedin_kwh: float,
+        batt_chg_kwh: float,
+        batt_dis_kwh: float,
+    ) -> Tuple[float, float]:
+        """Compute actual system import cost and export revenue for a day."""
+        if is_solar_only:
+            return b2_imp_cost, b2_exp_rev
 
-        prices_by_date = self.load_spot_prices_by_date()
-        matched_hourly_by_date = self.load_matched_hourly_by_date()
+        if date_key in matched_hourly_by_date:
+            day_matched = matched_hourly_by_date[date_key]
+            act_imp_cost = sum(
+                self.tariff.calculate_import_cost(m.energy.grid_purchase_kwh, m.spot_price_sek_kwh)
+                for m in day_matched
+            )
+            act_exp_rev = sum(
+                self.tariff.calculate_export_revenue(
+                    m.energy.grid_feedin_kwh, m.spot_price_sek_kwh, date_str=date_key
+                )
+                for m in day_matched
+            )
+            return act_imp_cost, act_exp_rev
+
+        n_h = len(day_prices)
+        hourly_act_imp, hourly_act_exp = self.engine.disaggregate_daily_actual_battery(
+            daily_consumed_kwh=consumed_kwh,
+            daily_produced_kwh=produced_kwh,
+            actual_imported_kwh=purchase_kwh,
+            actual_exported_kwh=feedin_kwh,
+            battery_charged_kwh=batt_chg_kwh,
+            battery_discharged_kwh=batt_dis_kwh,
+            hours_count=n_h,
+        )
+        act_imp_cost = sum(
+            self.tariff.calculate_import_cost(hourly_act_imp[h], day_prices[h])
+            for h in range(n_h)
+        )
+        act_exp_rev = sum(
+            self.tariff.calculate_export_revenue(hourly_act_exp[h], day_prices[h], date_str=date_key)
+            for h in range(n_h)
+        )
+        return act_imp_cost, act_exp_rev
+
+    def _evaluate_hourly_day(
+        self,
+        date_key: str,
+        day_prices: List[float],
+        matched_hourly_by_date: Dict[str, List[MatchedHourlyInterval]],
+        produced_kwh: float,
+        consumed_kwh: float,
+        purchase_kwh: float,
+        feedin_kwh: float,
+        batt_chg_kwh: float,
+        batt_dis_kwh: float,
+    ) -> BaselineComparisonResult:
+        """Evaluate 3-way baselines across hourly price points for a single day."""
+        is_solar_only = (batt_chg_kwh == 0.0 and batt_dis_kwh == 0.0)
+        act_sc = max(0.0, produced_kwh - feedin_kwh)
+
+        b1_imp_cost = 0.0
+        b2_imp_cost = 0.0
+        b2_exp_rev = 0.0
+        b2_sc_tot = 0.0
+        b2_exp_tot = 0.0
+        b2_imp_tot = 0.0
+
+        for h, p_h in enumerate(day_prices):
+            w_l = DEFAULT_DIURNAL_LOAD_WEIGHTS[h % 24]
+            w_pv = DEFAULT_DIURNAL_SOLAR_WEIGHTS[h % 24]
+            load_h = consumed_kwh * w_l
+            pv_h = produced_kwh * w_pv
+
+            b1_imp_cost += self.tariff.calculate_import_cost(load_h, p_h)
+
+            if is_solar_only:
+                sc_h, exp_h, imp_h = act_sc * w_pv, feedin_kwh * w_pv, purchase_kwh * w_l
+            else:
+                sc_h, exp_h, imp_h = min(pv_h, load_h), max(0.0, pv_h - load_h), max(0.0, load_h - pv_h)
+
+            b2_sc_tot += sc_h
+            b2_exp_tot += exp_h
+            b2_imp_tot += imp_h
+
+            b2_imp_cost += self.tariff.calculate_import_cost(imp_h, p_h)
+            b2_exp_rev += self.tariff.calculate_export_revenue(exp_h, p_h, date_str=date_key)
+
+        act_imp_cost, act_exp_rev = self._calculate_actual_hourly_costs(
+            date_key=date_key,
+            is_solar_only=is_solar_only,
+            b2_imp_cost=b2_imp_cost,
+            b2_exp_rev=b2_exp_rev,
+            matched_hourly_by_date=matched_hourly_by_date,
+            day_prices=day_prices,
+            consumed_kwh=consumed_kwh,
+            produced_kwh=produced_kwh,
+            purchase_kwh=purchase_kwh,
+            feedin_kwh=feedin_kwh,
+            batt_chg_kwh=batt_chg_kwh,
+            batt_dis_kwh=batt_dis_kwh,
+        )
+
+        b1 = BaselineScenarioResult(
+            name="Baseline 1: No Solar, No Battery",
+            consumed_kwh=consumed_kwh,
+            produced_kwh=0.0,
+            imported_kwh=consumed_kwh,
+            exported_kwh=0.0,
+            self_consumed_kwh=0.0,
+            import_cost_sek=b1_imp_cost,
+            export_revenue_sek=0.0,
+            fixed_cost_sek=0.0,
+            net_cost_sek=b1_imp_cost,
+            savings_sek=0.0,
+        )
+        b2_net = b2_imp_cost - b2_exp_rev
+        b2 = BaselineScenarioResult(
+            name="Baseline 2: Solar Only",
+            consumed_kwh=consumed_kwh,
+            produced_kwh=produced_kwh,
+            imported_kwh=b2_imp_tot,
+            exported_kwh=b2_exp_tot,
+            self_consumed_kwh=b2_sc_tot,
+            import_cost_sek=b2_imp_cost,
+            export_revenue_sek=b2_exp_rev,
+            fixed_cost_sek=0.0,
+            net_cost_sek=b2_net,
+            savings_sek=b1_imp_cost - b2_net,
+        )
+        act_net = act_imp_cost - act_exp_rev
+        act = BaselineScenarioResult(
+            name="Actual: Solar + SonnenBatterie 10",
+            consumed_kwh=consumed_kwh,
+            produced_kwh=produced_kwh,
+            imported_kwh=purchase_kwh,
+            exported_kwh=feedin_kwh,
+            self_consumed_kwh=act_sc,
+            import_cost_sek=act_imp_cost,
+            export_revenue_sek=act_exp_rev,
+            fixed_cost_sek=0.0,
+            net_cost_sek=act_net,
+            savings_sek=b1_imp_cost - act_net,
+        )
+        tot_sav = b1_imp_cost - act_net
+        sol_sav = b1_imp_cost - b2_net
+        eff = (batt_dis_kwh / batt_chg_kwh * 100.0) if batt_chg_kwh > 0 else 0.0
+        b2_pct = (b2_sc_tot / produced_kwh * 100.0) if produced_kwh > 0 else 0.0
+        act_pct = (act_sc / produced_kwh * 100.0) if produced_kwh > 0 else 0.0
+
+        return BaselineComparisonResult(
+            baseline_no_solar=b1,
+            baseline_solar_only=b2,
+            actual_system=act,
+            total_savings_sek=tot_sav,
+            solar_contribution_sek=sol_sav,
+            battery_marginal_value_sek=tot_sav - sol_sav,
+            battery_charged_kwh=batt_chg_kwh,
+            battery_discharged_kwh=batt_dis_kwh,
+            battery_roundtrip_efficiency=eff,
+            battery_net_throughput_kwh=batt_chg_kwh + batt_dis_kwh,
+            solar_only_self_consumption_pct=b2_pct,
+            actual_self_consumption_pct=act_pct,
+        )
+
+    def _load_daily_records(
+        self,
+        prices_by_date: Dict[str, List[float]],
+        matched_hourly_by_date: Dict[str, List[MatchedHourlyInterval]],
+    ) -> List[DailyFinancialRecord]:
+        """Read daily energy CSV and compute daily financial records sorted by date."""
         daily_records_dict: Dict[str, DailyFinancialRecord] = {}
         default_spot_price = 0.50  # 50 öre/kWh fallback
 
         with open(self.data_file, "r", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
-                ts_str = row["timestamp"]
-                dt = datetime.fromisoformat(ts_str)
-                date_key = dt.strftime("%Y-%m-%d")
+                date_key = datetime.fromisoformat(row["timestamp"]).strftime("%Y-%m-%d")
 
                 # Energy values in CSV are Wh -> convert to kWh
                 produced_kwh = float(row.get("produced_energy", 0.0)) / 1000.0
@@ -228,151 +406,21 @@ class HistoricalYearCalculator:
                 batt_dis_kwh = float(row.get("battery_discharged_energy", 0.0)) / 1000.0
                 feedin_kwh = float(row.get("grid_feedin_energy", 0.0)) / 1000.0
                 purchase_kwh = float(row.get("grid_purchase_energy", 0.0)) / 1000.0
-                is_solar_only = (batt_chg_kwh == 0.0 and batt_dis_kwh == 0.0)
-                act_sc = max(0.0, produced_kwh - feedin_kwh)
 
                 day_prices = prices_by_date.get(date_key)
-                if day_prices:
-                    avg_spot = sum(day_prices) / len(day_prices)
-                else:
-                    avg_spot = default_spot_price
+                avg_spot = (sum(day_prices) / len(day_prices)) if day_prices else default_spot_price
 
-                # If hourly prices exist, evaluate with diurnal profiles
                 if day_prices and len(day_prices) in (23, 24, 25):
-                    n_h = len(day_prices)
-                    b1_imp_cost = 0.0
-                    b2_imp_cost = 0.0
-                    b2_exp_rev = 0.0
-                    b2_sc_tot = 0.0
-                    b2_exp_tot = 0.0
-                    b2_imp_tot = 0.0
-
-                    for h in range(n_h):
-                        w_l = DEFAULT_DIURNAL_LOAD_WEIGHTS[h % 24]
-                        w_pv = DEFAULT_DIURNAL_SOLAR_WEIGHTS[h % 24]
-                        load_h = consumed_kwh * w_l
-                        pv_h = produced_kwh * w_pv
-                        p_h = day_prices[h]
-
-                        b1_imp_cost += self.tariff.calculate_import_cost(load_h, p_h)
-
-                        if is_solar_only:
-                            sc_h = act_sc * w_pv
-                            exp_h = feedin_kwh * w_pv
-                            imp_h = purchase_kwh * w_l
-                        else:
-                            sc_h = min(pv_h, load_h)
-                            exp_h = max(0.0, pv_h - load_h)
-                            imp_h = max(0.0, load_h - pv_h)
-
-                        b2_sc_tot += sc_h
-                        b2_exp_tot += exp_h
-                        b2_imp_tot += imp_h
-
-                        b2_imp_cost += self.tariff.calculate_import_cost(imp_h, p_h)
-                        b2_exp_rev += self.tariff.calculate_export_revenue(
-                            exp_h, p_h, date_str=date_key
-                        )
-
-                    if is_solar_only:
-                        act_imp_cost = b2_imp_cost
-                        act_exp_rev = b2_exp_rev
-                    elif date_key in matched_hourly_by_date:
-                        day_matched = matched_hourly_by_date[date_key]
-                        act_imp_cost = sum(
-                            self.tariff.calculate_import_cost(
-                                m.energy.grid_purchase_kwh, m.spot_price_sek_kwh
-                            )
-                            for m in day_matched
-                        )
-                        act_exp_rev = sum(
-                            self.tariff.calculate_export_revenue(
-                                m.energy.grid_feedin_kwh, m.spot_price_sek_kwh, date_str=date_key
-                            )
-                            for m in day_matched
-                        )
-                    else:
-                        hourly_act_imp, hourly_act_exp = self.engine.disaggregate_daily_actual_battery(
-                            daily_consumed_kwh=consumed_kwh,
-                            daily_produced_kwh=produced_kwh,
-                            actual_imported_kwh=purchase_kwh,
-                            actual_exported_kwh=feedin_kwh,
-                            battery_charged_kwh=batt_chg_kwh,
-                            battery_discharged_kwh=batt_dis_kwh,
-                            hours_count=n_h,
-                        )
-                        act_imp_cost = sum(
-                            self.tariff.calculate_import_cost(hourly_act_imp[h], day_prices[h])
-                            for h in range(n_h)
-                        )
-                        act_exp_rev = sum(
-                            self.tariff.calculate_export_revenue(
-                                hourly_act_exp[h], day_prices[h], date_str=date_key
-                            )
-                            for h in range(n_h)
-                        )
-
-                    b1 = BaselineScenarioResult(
-                        name="Baseline 1: No Solar, No Battery",
-                        consumed_kwh=consumed_kwh,
-                        produced_kwh=0.0,
-                        imported_kwh=consumed_kwh,
-                        exported_kwh=0.0,
-                        self_consumed_kwh=0.0,
-                        import_cost_sek=b1_imp_cost,
-                        export_revenue_sek=0.0,
-                        fixed_cost_sek=0.0,
-                        net_cost_sek=b1_imp_cost,
-                        savings_sek=0.0,
-                    )
-                    b2_net = b2_imp_cost - b2_exp_rev
-                    b2 = BaselineScenarioResult(
-                        name="Baseline 2: Solar Only",
-                        consumed_kwh=consumed_kwh,
+                    comp = self._evaluate_hourly_day(
+                        date_key=date_key,
+                        day_prices=day_prices,
+                        matched_hourly_by_date=matched_hourly_by_date,
                         produced_kwh=produced_kwh,
-                        imported_kwh=b2_imp_tot,
-                        exported_kwh=b2_exp_tot,
-                        self_consumed_kwh=b2_sc_tot,
-                        import_cost_sek=b2_imp_cost,
-                        export_revenue_sek=b2_exp_rev,
-                        fixed_cost_sek=0.0,
-                        net_cost_sek=b2_net,
-                        savings_sek=b1_imp_cost - b2_net,
-                    )
-                    act_net = act_imp_cost - act_exp_rev
-                    act = BaselineScenarioResult(
-                        name="Actual: Solar + SonnenBatterie 10",
                         consumed_kwh=consumed_kwh,
-                        produced_kwh=produced_kwh,
-                        imported_kwh=purchase_kwh,
-                        exported_kwh=feedin_kwh,
-                        self_consumed_kwh=act_sc,
-                        import_cost_sek=act_imp_cost,
-                        export_revenue_sek=act_exp_rev,
-                        fixed_cost_sek=0.0,
-                        net_cost_sek=act_net,
-                        savings_sek=b1_imp_cost - act_net,
-                    )
-                    tot_sav = b1_imp_cost - act_net
-                    sol_sav = b1_imp_cost - b2_net
-                    bat_sav = tot_sav - sol_sav
-                    eff = (batt_dis_kwh / batt_chg_kwh * 100.0) if batt_chg_kwh > 0 else 0.0
-                    b2_pct = (b2_sc_tot / produced_kwh * 100.0) if produced_kwh > 0 else 0.0
-                    act_pct = (act_sc / produced_kwh * 100.0) if produced_kwh > 0 else 0.0
-
-                    comp = BaselineComparisonResult(
-                        baseline_no_solar=b1,
-                        baseline_solar_only=b2,
-                        actual_system=act,
-                        total_savings_sek=tot_sav,
-                        solar_contribution_sek=sol_sav,
-                        battery_marginal_value_sek=bat_sav,
-                        battery_charged_kwh=batt_chg_kwh,
-                        battery_discharged_kwh=batt_dis_kwh,
-                        battery_roundtrip_efficiency=eff,
-                        battery_net_throughput_kwh=batt_chg_kwh + batt_dis_kwh,
-                        solar_only_self_consumption_pct=b2_pct,
-                        actual_self_consumption_pct=act_pct,
+                        purchase_kwh=purchase_kwh,
+                        feedin_kwh=feedin_kwh,
+                        batt_chg_kwh=batt_chg_kwh,
+                        batt_dis_kwh=batt_dis_kwh,
                     )
                 else:
                     comp = self.engine.evaluate_daily_point(
@@ -399,87 +447,85 @@ class HistoricalYearCalculator:
                     comparison=comp,
                 )
 
-        daily_records = [daily_records_dict[k] for k in sorted(daily_records_dict.keys())]
+        return [daily_records_dict[k] for k in sorted(daily_records_dict.keys())]
 
-        # Monthly aggregation
+    def _summarize_month(self, m_num: int, recs: List[DailyFinancialRecord]) -> MonthlyFinancialLedger:
+        """Aggregate a single calendar month's daily records into a MonthlyFinancialLedger."""
+        m_name = datetime(self.year, m_num, 1).strftime("%B")
+        days_count = len(recs)
+        months_frac = days_count / 30.4375
+
+        tot_prod = sum(r.produced_kwh for r in recs)
+        tot_cons = sum(r.consumed_kwh for r in recs)
+        tot_imp = sum(r.imported_kwh for r in recs)
+        tot_exp = sum(r.exported_kwh for r in recs)
+        tot_chg = sum(r.battery_charged_kwh for r in recs)
+        tot_dis = sum(r.battery_discharged_kwh for r in recs)
+        avg_spot_sek = sum(r.avg_spot_price_sek_kwh for r in recs) / days_count
+
+        fixed_fee = self.tariff.calculate_fixed_costs(months_frac)
+
+        b1_cost = sum(r.comparison.baseline_no_solar.import_cost_sek for r in recs) + fixed_fee
+        b2_cost = (
+            sum(r.comparison.baseline_solar_only.import_cost_sek for r in recs)
+            - sum(r.comparison.baseline_solar_only.export_revenue_sek for r in recs)
+            + fixed_fee
+        )
+        act_cost = (
+            sum(r.comparison.actual_system.import_cost_sek for r in recs)
+            - sum(r.comparison.actual_system.export_revenue_sek for r in recs)
+            + fixed_fee
+        )
+
+        tot_sav = b1_cost - act_cost
+        sol_sav = b1_cost - b2_cost
+        bat_sav = tot_sav - sol_sav
+
+        batt_eff = (tot_dis / tot_chg * 100.0) if tot_chg > 0 else 0.0
+        b2_sc = sum(r.comparison.baseline_solar_only.self_consumed_kwh for r in recs)
+        b2_pct = (b2_sc / tot_prod * 100.0) if tot_prod > 0 else 0.0
+        act_sc = max(0.0, tot_prod - tot_exp)
+        act_pct = (act_sc / tot_prod * 100.0) if tot_prod > 0 else 0.0
+
+        return MonthlyFinancialLedger(
+            month_name=m_name,
+            month_number=m_num,
+            year=self.year,
+            days_count=days_count,
+            produced_kwh=tot_prod,
+            consumed_kwh=tot_cons,
+            imported_kwh=tot_imp,
+            exported_kwh=tot_exp,
+            battery_charged_kwh=tot_chg,
+            battery_discharged_kwh=tot_dis,
+            avg_spot_price_ore_kwh=avg_spot_sek * 100.0,
+            avg_spot_price_sek_kwh=avg_spot_sek,
+            baseline_no_solar_cost_sek=b1_cost,
+            baseline_solar_only_cost_sek=b2_cost,
+            actual_cost_sek=act_cost,
+            fixed_subscription_fee_sek=fixed_fee,
+            total_savings_sek=tot_sav,
+            solar_contribution_sek=sol_sav,
+            battery_marginal_value_sek=bat_sav,
+            battery_roundtrip_efficiency_pct=batt_eff,
+            solar_only_self_consumption_pct=b2_pct,
+            actual_self_consumption_pct=act_pct,
+        )
+
+    def _build_monthly_ledgers(self, daily_records: List[DailyFinancialRecord]) -> List[MonthlyFinancialLedger]:
+        """Group daily records by month and build monthly ledgers."""
         months_dict: Dict[int, List[DailyFinancialRecord]] = {}
         for rec in daily_records:
-            dt = datetime.strptime(rec.date_str, "%Y-%m-%d")
-            m_num = dt.month
-            if m_num not in months_dict:
-                months_dict[m_num] = []
-            months_dict[m_num].append(rec)
+            m_num = datetime.strptime(rec.date_str, "%Y-%m-%d").month
+            months_dict.setdefault(m_num, []).append(rec)
 
-        monthly_ledgers: List[MonthlyFinancialLedger] = []
-        for m_num in sorted(months_dict.keys()):
-            recs = months_dict[m_num]
-            m_dt = datetime(self.year, m_num, 1)
-            m_name = m_dt.strftime("%B")
-            days_count = len(recs)
-            months_frac = days_count / 30.4375
+        return [self._summarize_month(m_num, months_dict[m_num]) for m_num in sorted(months_dict.keys())]
 
-            tot_prod = sum(r.produced_kwh for r in recs)
-            tot_cons = sum(r.consumed_kwh for r in recs)
-            tot_imp = sum(r.imported_kwh for r in recs)
-            tot_exp = sum(r.exported_kwh for r in recs)
-            tot_chg = sum(r.battery_charged_kwh for r in recs)
-            tot_dis = sum(r.battery_discharged_kwh for r in recs)
-
-            avg_spot_sek = sum(r.avg_spot_price_sek_kwh for r in recs) / days_count
-
-            # Fixed monthly fee for the month
-            fixed_fee = self.tariff.calculate_fixed_costs(months_frac)
-
-            b1_cost = sum(r.comparison.baseline_no_solar.import_cost_sek for r in recs) + fixed_fee
-            b2_cost = (
-                sum(r.comparison.baseline_solar_only.import_cost_sek for r in recs)
-                - sum(r.comparison.baseline_solar_only.export_revenue_sek for r in recs)
-                + fixed_fee
-            )
-            act_cost = (
-                sum(r.comparison.actual_system.import_cost_sek for r in recs)
-                - sum(r.comparison.actual_system.export_revenue_sek for r in recs)
-                + fixed_fee
-            )
-
-            tot_sav = b1_cost - act_cost
-            sol_sav = b1_cost - b2_cost
-            bat_sav = tot_sav - sol_sav
-
-            batt_eff = (tot_dis / tot_chg * 100.0) if tot_chg > 0 else 0.0
-            b2_sc = sum(r.comparison.baseline_solar_only.self_consumed_kwh for r in recs)
-            b2_pct = (b2_sc / tot_prod * 100.0) if tot_prod > 0 else 0.0
-            act_sc = max(0.0, tot_prod - tot_exp)
-            act_pct = (act_sc / tot_prod * 100.0) if tot_prod > 0 else 0.0
-
-            monthly_ledgers.append(
-                MonthlyFinancialLedger(
-                    month_name=m_name,
-                    month_number=m_num,
-                    year=self.year,
-                    days_count=days_count,
-                    produced_kwh=tot_prod,
-                    consumed_kwh=tot_cons,
-                    imported_kwh=tot_imp,
-                    exported_kwh=tot_exp,
-                    battery_charged_kwh=tot_chg,
-                    battery_discharged_kwh=tot_dis,
-                    avg_spot_price_ore_kwh=avg_spot_sek * 100.0,
-                    avg_spot_price_sek_kwh=avg_spot_sek,
-                    baseline_no_solar_cost_sek=b1_cost,
-                    baseline_solar_only_cost_sek=b2_cost,
-                    actual_cost_sek=act_cost,
-                    fixed_subscription_fee_sek=fixed_fee,
-                    total_savings_sek=tot_sav,
-                    solar_contribution_sek=sol_sav,
-                    battery_marginal_value_sek=bat_sav,
-                    battery_roundtrip_efficiency_pct=batt_eff,
-                    solar_only_self_consumption_pct=b2_pct,
-                    actual_self_consumption_pct=act_pct,
-                )
-            )
-
-        # Annual Energy Totals
+    @staticmethod
+    def _compile_annual_totals(
+        monthly_ledgers: List[MonthlyFinancialLedger],
+    ) -> Tuple[Dict[str, float], Dict[str, float]]:
+        """Compile annual energy and financial total dicts from monthly ledgers."""
         ann_prod = sum(m.produced_kwh for m in monthly_ledgers)
         ann_cons = sum(m.consumed_kwh for m in monthly_ledgers)
         ann_imp = sum(m.imported_kwh for m in monthly_ledgers)
@@ -490,7 +536,6 @@ class HistoricalYearCalculator:
         ann_sc = max(0.0, ann_prod - ann_exp)
         ann_sc_pct = (ann_sc / ann_prod * 100.0) if ann_prod > 0 else 0.0
 
-        # Annual Financial Totals
         ann_b1 = sum(m.baseline_no_solar_cost_sek for m in monthly_ledgers)
         ann_b2 = sum(m.baseline_solar_only_cost_sek for m in monthly_ledgers)
         ann_act = sum(m.actual_cost_sek for m in monthly_ledgers)
@@ -510,7 +555,6 @@ class HistoricalYearCalculator:
             "self_consumed_kwh": ann_sc,
             "actual_self_consumption_pct": ann_sc_pct,
         }
-
         financial_totals = {
             "baseline_no_solar_cost_sek": ann_b1,
             "baseline_solar_only_cost_sek": ann_b2,
@@ -520,13 +564,26 @@ class HistoricalYearCalculator:
             "solar_contribution_sek": ann_sol,
             "battery_marginal_value_sek": ann_bat,
         }
+        return energy_totals, financial_totals
+
+    def calculate_annual_report(self, capex_sek: Optional[float] = None) -> AnnualFinancialReport:
+        """Calculate complete annual report for the configured year."""
+        if not os.path.exists(self.data_file):
+            raise FileNotFoundError(f"Data file not found: {self.data_file}")
+
+        prices_by_date = self.load_spot_prices_by_date()
+        matched_hourly_by_date = self.load_matched_hourly_by_date()
+        daily_records = self._load_daily_records(prices_by_date, matched_hourly_by_date)
+        monthly_ledgers = self._build_monthly_ledgers(daily_records)
+        energy_totals, financial_totals = self._compile_annual_totals(monthly_ledgers)
 
         capex_metrics = None
         if capex_sek and capex_sek > 0:
+            ann_sav = financial_totals["total_savings_sek"]
+            ann_sol = financial_totals["solar_contribution_sek"]
+            ann_bat = financial_totals["battery_marginal_value_sek"]
             recouped_pct = (ann_sav / capex_sek) * 100.0
             simple_pb = capex_sek / ann_sav if ann_sav > 0 else 999.0
-            roi_pct = (ann_sav / capex_sek) * 100.0
-            rem_bal = capex_sek - ann_sav
 
             capex_metrics = CapexPaybackMetrics(
                 capex_sek=capex_sek,
@@ -534,9 +591,9 @@ class HistoricalYearCalculator:
                 solar_contribution_sek=ann_sol,
                 battery_marginal_value_sek=ann_bat,
                 simple_payback_years=simple_pb,
-                annual_roi_pct=roi_pct,
+                annual_roi_pct=recouped_pct,
                 recouped_pct=recouped_pct,
-                remaining_balance_sek=rem_bal,
+                remaining_balance_sek=capex_sek - ann_sav,
             )
 
         return AnnualFinancialReport(

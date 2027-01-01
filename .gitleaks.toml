@@ -3,13 +3,8 @@ title = "MySunshine Gitleaks Configuration"
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Allow public my.sonnen.de OAuth 2.0 PKCE client_id (non-secret browser SPA identifier)"
-condition = "AND"
-paths = [
-  '''^src/sonnen_cloud/client\.py$''',
-  '''^\.gitleaks\.toml$''',
-]
 regexes = [
-  '''^a80a9abfd8c2847370340c96a04d2af7c691cce4c7cac58d8e12012f5da9280c$''',
+  '''a80a9abfd8c2847370340c96a04d2af7c691cce4c7cac58d8e12012f5da9280c''',
 ]

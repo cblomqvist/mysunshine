@@ -164,7 +164,8 @@ def main():
         print("\n[4] Capex & Payback Analysis")
         print("-" * 78)
         print(f"  Net Capex Investment:              {format_currency(cm.capex_sek)}")
-        print(f"  Recouped to Date (2025):            {cm.recouped_pct:10.2f} %  ({format_currency(cm.annual_savings_sek).strip()})")
+        recouped_str = format_currency(cm.annual_savings_sek).strip()
+        print(f"  Recouped to Date (2025):            {cm.recouped_pct:10.2f} %  ({recouped_str})")
         print(f"  Remaining Unrecovered Balance:      {format_currency(cm.remaining_balance_sek)}")
         print(f"  Simple Payback Period:              {cm.simple_payback_years:10.1f} years")
         if cm.break_even_year:

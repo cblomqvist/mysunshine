@@ -108,20 +108,19 @@ def main():
     if not run_command(step1_cmd, "Step 1: Flake8 Syntax & Undefined Name Check"):
         sys.exit(1)
 
-    # 2. General Code Quality / Warnings
+    # 2. Style & Complexity Check (enforced, but do not block running unit tests)
     step2_cmd = [
         sys.executable,
         "-m",
         "flake8",
         ".",
         "--count",
-        "--exit-zero",
         "--max-complexity=10",
         "--max-line-length=120",
         "--statistics",
         "--exclude=.venv,venv,node_modules",
     ]
-    run_command(step2_cmd, "Step 2: Flake8 Style & Complexity (Advisory)")
+    step2_ok = run_command(step2_cmd, "Step 2: Flake8 Style & Complexity Check")
 
     # 3. Pytest Test Suite
     step3_cmd = [
@@ -131,10 +130,14 @@ def main():
         "tests/",
         "-v",
     ]
-    if not run_command(step3_cmd, "Step 3: Pytest Automated Unit & Multi-Resolution Test Suite"):
-        sys.exit(1)
+    step3_ok = run_command(step3_cmd, "Step 3: Pytest Automated Unit & Multi-Resolution Test Suite")
 
     print("\n" + "#" * 70)
+    if not (step2_ok and step3_ok):
+        print_failure("PRE-PUSH CHECKS FAILED! Fix the issues above before pushing.")
+        print("#" * 70 + "\n")
+        sys.exit(1)
+
     print_success("ALL PRE-PUSH CHECKS PASSED! Ready to push safely.")
     print("#" * 70 + "\n")
     sys.exit(0)

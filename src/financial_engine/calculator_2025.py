@@ -180,48 +180,53 @@ class Year2025Calculator:
         offset = timedelta(hours=2) if (last_sun_mar <= utc_dt < last_sun_oct) else timedelta(hours=1)
         return utc_dt + offset
 
+    @staticmethod
+    def _aggregate_day_hours(hours_dict: Dict[int, List[float]]) -> Optional[List[float]]:
+        """Aggregate sub-hourly points into a 24-hour average list with forward-fill fallback."""
+        all_points = [p for p_list in hours_dict.values() for p in p_list]
+        if not all_points:
+            return None
+        day_avg = sum(all_points) / len(all_points)
+        hourly: List[float] = []
+        for h in range(24):
+            if hours_dict[h]:
+                hourly.append(sum(hours_dict[h]) / len(hours_dict[h]))
+            elif hourly:
+                hourly.append(hourly[-1])
+            else:
+                hourly.append(day_avg)
+        return hourly
+
     def _load_prices_by_date(self) -> Dict[str, List[float]]:
         """Load spot prices grouped by date string (YYYY-MM-DD) in SEK/kWh.
 
         Normalizes timezones to Swedish local time (CET/CEST) and aggregates
         sub-hourly (e.g. 15-minute) price points into 24 hourly averages per day.
         """
-        prices_by_date_hourly: Dict[str, Dict[int, List[float]]] = {}
+        if not self.price_file or not os.path.exists(self.price_file):
+            return {}
 
-        if self.price_file and os.path.exists(self.price_file):
-            with open(self.price_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                for item in data:
-                    ts_str = item.get("timestamp", "")
-                    if not ts_str:
-                        continue
-                    dt = datetime.fromisoformat(ts_str)
-                    loc_dt = self._to_swedish_local(dt)
-                    date_key = loc_dt.strftime("%Y-%m-%d")
-                    h_int = loc_dt.hour
-                    p_sek = item.get("price_sek_kwh")
-                    if p_sek is None and "price_eur_mwh" in item:
-                        p_sek = SwedishTariff().config.energiskatt_sek_per_kwh  # fallback
-                    if p_sek is not None:
-                        if date_key not in prices_by_date_hourly:
-                            prices_by_date_hourly[date_key] = {h: [] for h in range(24)}
-                        prices_by_date_hourly[date_key][h_int].append(float(p_sek))
+        prices_by_date_hourly: Dict[str, Dict[int, List[float]]] = {}
+        with open(self.price_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            for item in data:
+                ts_str = item.get("timestamp", "")
+                if not ts_str:
+                    continue
+                loc_dt = self._to_swedish_local(datetime.fromisoformat(ts_str))
+                date_key = loc_dt.strftime("%Y-%m-%d")
+                p_sek = item.get("price_sek_kwh")
+                if p_sek is None and "price_eur_mwh" in item:
+                    p_sek = SwedishTariff().config.energiskatt_sek_per_kwh  # fallback
+                if p_sek is not None:
+                    day_hours = prices_by_date_hourly.setdefault(date_key, {h: [] for h in range(24)})
+                    day_hours[loc_dt.hour].append(float(p_sek))
 
         prices_by_date: Dict[str, List[float]] = {}
         for d_key, hours_dict in prices_by_date_hourly.items():
-            all_points = [p for p_list in hours_dict.values() for p in p_list]
-            if not all_points:
-                continue
-            day_avg = sum(all_points) / len(all_points)
-            hourly = []
-            for h in range(24):
-                if hours_dict[h]:
-                    hourly.append(sum(hours_dict[h]) / len(hours_dict[h]))
-                elif hourly:
-                    hourly.append(hourly[-1])
-                else:
-                    hourly.append(day_avg)
-            prices_by_date[d_key] = hourly
+            hourly = self._aggregate_day_hours(hours_dict)
+            if hourly is not None:
+                prices_by_date[d_key] = hourly
 
         return prices_by_date
 
